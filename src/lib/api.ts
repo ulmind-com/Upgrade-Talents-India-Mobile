@@ -18,7 +18,15 @@ export const setApiBase = (url: string) => {
 export async function loadApiBase() {
   try {
     const v = await SecureStore.getItemAsync("uti_api_base");
-    if (v) API_BASE = v.replace(/\/$/, "");
+    if (v) {
+      const normalized = v.trim().replace(/\/$/, "");
+      if (/^https?:\/\/event-management-backend-[a-z0-9-]+\.onrender\.com$/i.test(normalized)) {
+        API_BASE = DEFAULT_API_BASE;
+        SecureStore.deleteItemAsync("uti_api_base").catch(() => {});
+      } else {
+        API_BASE = normalized;
+      }
+    }
   } catch {}
 }
 
