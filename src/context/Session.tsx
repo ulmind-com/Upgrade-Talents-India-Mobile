@@ -93,8 +93,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     (async () => {
       await loadApiBase();
-      // Fire-and-forget lightweight /health warm-up (15B) instead of 38KB /homepage.
-      fetch(`${getApiBase()}/health`).catch(() => {});
+      // Fire-and-forget warm-up so the (sleepy) backend starts waking immediately.
+      fetch(`${getApiBase()}/api/v1/homepage`).catch(() => {});
       await tokenStore.hydrate();
       // Optimistically restore the last-known profile so a reload lands signed
       // in instantly, even while the (sleepy) backend is still waking up.

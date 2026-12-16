@@ -18,15 +18,7 @@ export const setApiBase = (url: string) => {
 export async function loadApiBase() {
   try {
     const v = await SecureStore.getItemAsync("uti_api_base");
-    if (v) {
-      const normalized = v.trim().replace(/\/$/, "");
-      if (/^https?:\/\/event-management-backend-[a-z0-9-]+\.onrender\.com$/i.test(normalized)) {
-        API_BASE = DEFAULT_API_BASE;
-        SecureStore.deleteItemAsync("uti_api_base").catch(() => {});
-      } else {
-        API_BASE = normalized;
-      }
-    }
+    if (v) API_BASE = v.replace(/\/$/, "");
   } catch {}
 }
 
@@ -206,7 +198,7 @@ export async function apiFetch<T = any>(path: string, opts: Opts = {}): Promise<
 /** Pings the backend health endpoint. Used by the Settings connection test. */
 export async function pingBackend(): Promise<{ ok: boolean; status: number; message: string }> {
   try {
-    const res = await fetch(`${API_BASE}/health`, { method: "GET" });
+    const res = await fetch(`${API_BASE}/api/v1/homepage`, { method: "GET" });
     // Any HTTP response (even a 4xx) means the server is reachable.
     if (res.status < 500) return { ok: true, status: res.status, message: "Connected — backend is reachable." };
     return { ok: false, status: res.status, message: `Server error (${res.status}). The backend is up but failing.` };
@@ -613,17 +605,8 @@ export const publicApi = {
   importantLinks: () => apiFetch<any[]>("/api/v1/important-links").catch(() => apiFetch<any[]>("/api/public/important-links")),
   competitions: (p: { skip?: number; limit?: number; search?: string; category?: string } = {}) =>
     apiFetch<any[]>("/api/activities/competitions", { query: { limit: 50, ...p } }),
-  /** Real-time provisional standings; optionally one division, round, and pagination. */
-  leaderboard: (
-    id: string,
-    opts: {
-      category?: string;
-      round_number?: number;
-      skip?: number;
-      limit?: number;
-      include_categories?: boolean;
-    } = {}
-  ) =>
+  /** Real-time provisional standings; optionally one division and/or one round. */
+  leaderboard: (id: string, opts: { category?: string; round_number?: number } = {}) =>
     apiFetch<LeaderboardData>(`/api/v1/competitions/${id}/leaderboard`, { query: opts }).catch(() =>
       apiFetch<LeaderboardData>(`/api/public/competitions/${id}/leaderboard`, { query: opts })
     ),
@@ -637,18 +620,8 @@ export const publicApi = {
     apiFetch<RoundContestantsData>(`/api/v1/competitions/${id}/rounds/${roundNumber}/contestants`, { query: { category } }).catch(() =>
       apiFetch<RoundContestantsData>(`/api/public/competitions/${id}/rounds/${roundNumber}/contestants`, { query: { category } })
     ),
-  roundLeaderboard: (
-    id: string,
-    roundNumber: number,
-    opts?: string | { category?: string; skip?: number; limit?: number; include_categories?: boolean }
-  ) => {
-    const query =
-      typeof opts === "string"
-        ? opts
-          ? { category: opts }
-          : undefined
-        : opts;
-    return apiFetch<{
+  roundLeaderboard: (id: string, roundNumber: number, category?: string) =>
+    apiFetch<{
       competition_id?: string;
       round_number?: number;
       round_name?: string;
@@ -658,10 +631,6 @@ export const publicApi = {
       current_active_round?: number;
       total_rounds?: number;
       total_participants?: number;
-      total?: number;
-      skip?: number;
-      limit?: number;
-      has_more?: boolean;
       is_published?: boolean;
       rounds?: RoundInfo[];
       category?: string;
@@ -669,13 +638,12 @@ export const publicApi = {
       leaderboard?: any[];
       category_leaderboards?: Record<string, any[]>;
     }>(`/api/v1/competitions/${id}/rounds/${roundNumber}/leaderboard`, {
-      query,
+      query: category ? { category } : undefined,
     }).catch(() =>
       apiFetch<any>(`/api/public/competitions/${id}/rounds/${roundNumber}/leaderboard`, {
-        query,
+        query: category ? { category } : undefined,
       })
-    );
-  },
+    ),
   verifyCertificate: (token: string) =>
     apiFetch<CertificateVerification>(`/api/public/certificates/verify/${encodeURIComponent(token)}`),
 };

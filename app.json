@@ -97,7 +97,7 @@
       "typedRoutes": true
     },
     "extra": {
-      "apiBaseUrl": "https://api.upgradetalentsindia.in",
+      "apiBaseUrl": "https://event-management-backend-nijj.onrender.com",
       "google": {
         "webClientId": "618767397707-nfcedk5skrgfcm0g9djeshs3oniqcurn.apps.googleusercontent.com"
       },
