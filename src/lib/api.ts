@@ -206,7 +206,7 @@ export async function apiFetch<T = any>(path: string, opts: Opts = {}): Promise<
 /** Pings the backend health endpoint. Used by the Settings connection test. */
 export async function pingBackend(): Promise<{ ok: boolean; status: number; message: string }> {
   try {
-    const res = await fetch(`${API_BASE}/api/v1/homepage`, { method: "GET" });
+    const res = await fetch(`${API_BASE}/health`, { method: "GET" });
     // Any HTTP response (even a 4xx) means the server is reachable.
     if (res.status < 500) return { ok: true, status: res.status, message: "Connected — backend is reachable." };
     return { ok: false, status: res.status, message: `Server error (${res.status}). The backend is up but failing.` };
