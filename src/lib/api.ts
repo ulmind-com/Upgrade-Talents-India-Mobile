@@ -613,8 +613,17 @@ export const publicApi = {
   importantLinks: () => apiFetch<any[]>("/api/v1/important-links").catch(() => apiFetch<any[]>("/api/public/important-links")),
   competitions: (p: { skip?: number; limit?: number; search?: string; category?: string } = {}) =>
     apiFetch<any[]>("/api/activities/competitions", { query: { limit: 50, ...p } }),
-  /** Real-time provisional standings; optionally one division and/or one round. */
-  leaderboard: (id: string, opts: { category?: string; round_number?: number } = {}) =>
+  /** Real-time provisional standings; optionally one division, round, and pagination. */
+  leaderboard: (
+    id: string,
+    opts: {
+      category?: string;
+      round_number?: number;
+      skip?: number;
+      limit?: number;
+      include_categories?: boolean;
+    } = {}
+  ) =>
     apiFetch<LeaderboardData>(`/api/v1/competitions/${id}/leaderboard`, { query: opts }).catch(() =>
       apiFetch<LeaderboardData>(`/api/public/competitions/${id}/leaderboard`, { query: opts })
     ),
@@ -628,8 +637,18 @@ export const publicApi = {
     apiFetch<RoundContestantsData>(`/api/v1/competitions/${id}/rounds/${roundNumber}/contestants`, { query: { category } }).catch(() =>
       apiFetch<RoundContestantsData>(`/api/public/competitions/${id}/rounds/${roundNumber}/contestants`, { query: { category } })
     ),
-  roundLeaderboard: (id: string, roundNumber: number, category?: string) =>
-    apiFetch<{
+  roundLeaderboard: (
+    id: string,
+    roundNumber: number,
+    opts?: string | { category?: string; skip?: number; limit?: number; include_categories?: boolean }
+  ) => {
+    const query =
+      typeof opts === "string"
+        ? opts
+          ? { category: opts }
+          : undefined
+        : opts;
+    return apiFetch<{
       competition_id?: string;
       round_number?: number;
       round_name?: string;
@@ -639,6 +658,10 @@ export const publicApi = {
       current_active_round?: number;
       total_rounds?: number;
       total_participants?: number;
+      total?: number;
+      skip?: number;
+      limit?: number;
+      has_more?: boolean;
       is_published?: boolean;
       rounds?: RoundInfo[];
       category?: string;
@@ -646,12 +669,13 @@ export const publicApi = {
       leaderboard?: any[];
       category_leaderboards?: Record<string, any[]>;
     }>(`/api/v1/competitions/${id}/rounds/${roundNumber}/leaderboard`, {
-      query: category ? { category } : undefined,
+      query,
     }).catch(() =>
       apiFetch<any>(`/api/public/competitions/${id}/rounds/${roundNumber}/leaderboard`, {
-        query: category ? { category } : undefined,
+        query,
       })
-    ),
+    );
+  },
   verifyCertificate: (token: string) =>
     apiFetch<CertificateVerification>(`/api/public/certificates/verify/${encodeURIComponent(token)}`),
 };

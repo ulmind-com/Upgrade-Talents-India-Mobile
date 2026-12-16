@@ -210,22 +210,58 @@ export default function Leaderboard() {
   const [lbLoading, setLbLoading] = useState(true); // first fill for this competition
   const [lbSwitching, setLbSwitching] = useState(false); // round change — keep old board up
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [totalRows, setTotalRows] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
   const reqId = useRef(0);
+  const PAGE_SIZE = 30;
 
-  const fetchBoard = async (compId: string, round: number | null, multi: boolean) => {
+  const fetchBoard = async (
+    compId: string,
+    round: number | null,
+    multi: boolean,
+    opts: { category?: string; skip?: number } = {}
+  ) => {
     try {
-      return multi && round ? await publicApi.roundLeaderboard(compId, round) : await publicApi.leaderboard(compId);
+      const qOpts = {
+        ...(opts.category && opts.category !== "ALL" ? { category: opts.category } : {}),
+        skip: opts.skip ?? 0,
+        limit: PAGE_SIZE,
+        include_categories: false,
+      };
+      return multi && round
+        ? await publicApi.roundLeaderboard(compId, round, qOpts)
+        : await publicApi.leaderboard(compId, qOpts);
     } catch {
       return { leaderboard: [] };
     }
   };
 
-  const applyBoard = (res: any) => {
-    setLbData(res);
-    setCategories(Array.isArray(res?.categories) ? res.categories : []);
-    setCategoryLeaderboards(
-      res?.category_leaderboards && typeof res.category_leaderboards === "object" ? res.category_leaderboards : {}
-    );
+  const applyBoard = (res: any, append: boolean = false) => {
+    const incoming: Row[] = Array.isArray(res?.leaderboard) ? res.leaderboard : [];
+    setHasMore(Boolean(res?.has_more));
+    setTotalRows(typeof res?.total === "number" ? res.total : incoming.length);
+    if (!append) {
+      setLbData(res);
+      setCategories(Array.isArray(res?.categories) ? res.categories : []);
+      setCategoryLeaderboards(
+        res?.category_leaderboards && typeof res.category_leaderboards === "object" ? res.category_leaderboards : {}
+      );
+    } else {
+      setLbData((prev: any) => {
+        const prevList: Row[] = Array.isArray(prev?.leaderboard) ? prev.leaderboard : [];
+        const seen = new Set(prevList.map((r) => String(r.participant_id || r.email || "")));
+        const merged = [...prevList];
+        for (const r of incoming) {
+          const k = String(r.participant_id || r.email || "");
+          if (!k || !seen.has(k)) {
+            if (k) seen.add(k);
+            merged.push(r);
+          }
+        }
+        return { ...(prev || {}), ...(res || {}), leaderboard: merged };
+      });
+    }
   };
 
   useEffect(() => {
@@ -262,10 +298,37 @@ export default function Leaderboard() {
     const id = ++reqId.current;
     setActiveRound(round);
     setLbSwitching(true);
-    const res = await fetchBoard(sel, round, rounds.length > 1);
+    const res = await fetchBoard(sel, round, rounds.length > 1, { category: activeCategory, skip: 0 });
     if (id !== reqId.current) return;
     applyBoard(res);
     setLbSwitching(false);
+  };
+
+  const pickCategory = async (cat: string) => {
+    setActiveCategory(cat);
+    if (!sel) return;
+    const loadedCount = Array.isArray(lbData?.leaderboard) ? lbData.leaderboard.length : 0;
+    if (!hasMore && activeCategory === "ALL" && loadedCount > 0 && loadedCount >= totalRows) {
+      return;
+    }
+    const id = ++reqId.current;
+    setLbSwitching(true);
+    const res = await fetchBoard(sel, activeRound, rounds.length > 1, { category: cat, skip: 0 });
+    if (id !== reqId.current) return;
+    applyBoard(res);
+    setLbSwitching(false);
+  };
+
+  const loadMoreRows = async () => {
+    if (!sel || !hasMore || loadingMore) return;
+    const currentCount = Array.isArray(lbData?.leaderboard) ? lbData.leaderboard.length : 0;
+    setLoadingMore(true);
+    const res = await fetchBoard(sel, activeRound, rounds.length > 1, {
+      category: activeCategory,
+      skip: currentCount,
+    });
+    applyBoard(res, true);
+    setLoadingMore(false);
   };
 
   /* live: votes / round changes on `competition:<id>` refresh the board in place
@@ -278,7 +341,7 @@ export default function Leaderboard() {
     if (!sel) return;
     const id = ++reqId.current;
     if (!silent) setRefreshing(true);
-    const res = await fetchBoard(sel, activeRound, rounds.length > 1);
+    const res = await fetchBoard(sel, activeRound, rounds.length > 1, { category: activeCategory, skip: 0 });
     if (id === reqId.current) applyBoard(res);
     if (!silent) setRefreshing(false);
   };
@@ -838,7 +901,7 @@ export default function Leaderboard() {
                   key={cat}
                   onPress={() => {
                     Haptics.selectionAsync().catch(() => {});
-                    setActiveCategory(cat);
+                    pickCategory(cat);
                   }}
                   style={[
                     styles.catPill,
@@ -1170,6 +1233,32 @@ export default function Leaderboard() {
                   );
                 })}
               </View>
+
+              {hasMore && !searching ? (
+                <Pressable
+                  onPress={loadMoreRows}
+                  disabled={loadingMore}
+                  style={({ pressed }) => [
+                    {
+                      marginTop: 14,
+                      alignSelf: "center",
+                      paddingHorizontal: 18,
+                      paddingVertical: 10,
+                      borderRadius: 999,
+                      borderWidth: 1,
+                      borderColor: "rgba(255,255,255,0.14)",
+                      backgroundColor: "rgba(255,255,255,0.06)",
+                      opacity: loadingMore ? 0.6 : pressed ? 0.8 : 1,
+                    },
+                  ]}
+                >
+                  <Txt size={12} font="sansBold" style={{ color: "#FFFFFF" }}>
+                    {loadingMore
+                      ? "Loading..."
+                      : `Load more (${Array.isArray(lbData?.leaderboard) ? lbData.leaderboard.length : 0} of ${totalRows})`}
+                  </Txt>
+                </Pressable>
+              ) : null}
             </Animated.View>
           </View>
         ) : (
