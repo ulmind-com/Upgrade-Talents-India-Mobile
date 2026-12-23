@@ -16,7 +16,7 @@ import { LinearGradient } from "expo-linear-gradient";
 import * as Haptics from "expo-haptics";
 import { Txt } from "@/components/ui";
 import { AppImage } from "@/components/AppImage";
-import { splitDate } from "@/lib/format";
+import { splitDate, isLiveNow } from "@/lib/format";
 import type { EventItem } from "@/lib/api";
 import { playNavFeedback } from "@/lib/sound";
 
@@ -166,7 +166,7 @@ export function SpotlightCarousel({
           startTimer();
         }}
         renderItem={({ item, index }) => {
-          const isLive = item.event_status === "live";
+          const isLive = isLiveNow(item);
 
           // Calculate 3D scale and opacity based on scroll distance from center
           const inputRange = [

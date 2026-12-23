@@ -8,7 +8,7 @@ import { Search, CalendarX, MapPin, Users, Clock } from "lucide-react-native";
 import { Screen } from "@/components/Screen";
 import { useTheme } from "@/theme/ThemeProvider";
 import { publicApi } from "@/lib/api";
-import { isPastEvent, formatEventDate, formatINR, splitDate } from "@/lib/format";
+import { isPastEvent, isLiveNow, formatEventDate, formatINR, splitDate } from "@/lib/format";
 import { startsInText } from "@/lib/live";
 import { useAsync } from "@/lib/useAsync";
 import { Skeleton, EmptyState, ErrorState, Txt, Dot } from "@/components/ui";
@@ -40,7 +40,7 @@ function PriceTag({ price, dark }: { price?: number | null; dark?: boolean }) {
 /* ─────────── status pill — Going on (live) / In 25 min (upcoming) ─────────── */
 function StatusPill({ ev }: { ev: any }) {
   const { c } = useTheme();
-  const live = ev.event_status === "live";
+  const live = isLiveNow(ev);
   const soon = !live && startsInText(ev.date);
   if (live) {
     return (
@@ -156,7 +156,7 @@ export default function Events() {
     let list = data || [];
     if (filter === "completed") list = list.filter((e) => isPastEvent(e));
     else if (filter === "upcoming") list = list.filter((e) => !isPastEvent(e) && e.event_status !== "live");
-    else if (filter === "live") list = list.filter((e) => e.event_status === "live");
+    else if (filter === "live") list = list.filter((e) => isLiveNow(e));
     if (q.trim()) {
       const s = q.toLowerCase();
       list = list.filter((e) => e.title?.toLowerCase().includes(s) || e.venue?.toLowerCase().includes(s) || (e as any).category?.toLowerCase().includes(s));
@@ -170,7 +170,7 @@ export default function Events() {
     const x = new Date(iso);
     return !Number.isNaN(x.getTime()) && x.toDateString() === new Date().toDateString();
   };
-  const isCurrent = (e: any) => e.event_status === "live" || (isToday(e.date) && !isPastEvent(e));
+  const isCurrent = (e: any) => isLiveNow(e) || (isToday(e.date) && !isPastEvent(e));
   const live = useMemo(() => rows.filter(isCurrent), [rows]);
   const upcoming = useMemo(() => rows.filter((e) => !isCurrent(e) && !isPastEvent(e)), [rows]);
   const past = useMemo(() => rows.filter((e) => isPastEvent(e) && !isCurrent(e)), [rows]);

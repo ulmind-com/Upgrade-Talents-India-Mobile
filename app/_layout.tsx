@@ -12,6 +12,7 @@ import { CartProvider } from "@/context/Cart";
 import { Splash, SPLASH_MS } from "@/components/Splash";
 import { PopupProvider } from "@/components/Popup";
 import { OnboardingGate } from "@/components/OnboardingGate";
+import { SeasonalFx } from "@/components/SeasonalFx";
 import { ReviewPromptGate } from "@/components/ReviewPromptGate";
 import { usePushSetup } from "@/lib/push";
 
@@ -76,6 +77,7 @@ export default function RootLayout() {
                 <Stack.Screen name="(admin)" />
               </Stack>
               <OnboardingGate />
+              <SeasonalFx />
             </Boot>
             </PopupProvider>
             </CartProvider>

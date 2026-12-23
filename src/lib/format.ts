@@ -190,9 +190,14 @@ export function isDeadlinePassed(deadlineInput?: string | null): boolean {
 
 /** Event is over — by status, or by its date/time. */
 export function isPastEvent(ev: { date?: string | null; time?: string | null; event_status?: string | null }): boolean {
-  if (ev.event_status === "live") return false;
   if (ev.event_status === "completed" || ev.event_status === "cancelled") return true;
+  // a "live" flag the organiser forgot to switch off doesn't keep an old night alive
   return isEventExpired(ev.date, ev.time);
+}
+
+/** Really on right now: flagged live AND its day hasn't passed. */
+export function isLiveNow(ev: { date?: string | null; time?: string | null; event_status?: string | null }): boolean {
+  return ev.event_status === "live" && !isEventExpired(ev.date, ev.time);
 }
 
 /** Can tickets still be bought? The single gate the whole app should use. */

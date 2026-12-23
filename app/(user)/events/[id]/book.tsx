@@ -88,6 +88,9 @@ export default function Book() {
 
   const closed = !!event && !isBookable(event);
   const closedLabel = event && isPastEvent(event) ? "This event has ended" : "Registration is closed";
+  // organisers can switch off cash at the gate per event (legacy events allow it)
+  const cashOk = !event || ![event.cash_on_venue_enabled, event.cash_on_venue, event.allow_cash_on_venue, event.cash_payment_enabled].some((v) => v === false || v === "false");
+  const payMethod: "ONLINE" | "CASH" = cashOk ? method : "ONLINE";
 
   /* ── load: fresh event + tiers ── */
   useEffect(() => {
@@ -200,7 +203,7 @@ export default function Book() {
     () => () => {
       if (done.current) return;
       if (pickedRef.current.length) safe(activitiesApi.releaseSeats(eventId, { hold_token: holdToken }), null);
-      if (pendingRef.current) safe(bookingsApi.cancel(pendingRef.current.id), null);
+      if (pendingRef.current) safe(bookingsApi.cancelPending(pendingRef.current.id), null);
     },
     [eventId, holdToken]
   );
@@ -290,7 +293,7 @@ export default function Book() {
       fail("Add every name", `Seat ${picked[missing]?.id} needs the attendee's full name — the QR admits each guest by name at the gate.`);
       return;
     }
-    const mode: "ONLINE" | "CASH" = total > 0 ? method : "ONLINE";
+    const mode: "ONLINE" | "CASH" = total > 0 ? payMethod : "ONLINE";
     const seats = picked.map((p) => p.id);
     const key = seats.join(",");
     setSubmitting(true);
@@ -301,7 +304,7 @@ export default function Book() {
         return;
       }
       if (pend) {
-        await safe(bookingsApi.cancel(pend.id), null);
+        await safe(bookingsApi.cancelPending(pend.id), null);
         pendingRef.current = null;
       }
 
@@ -349,7 +352,7 @@ export default function Book() {
     const k = info.key_id || info.checkout_data?.key || DEFAULT_RAZORPAY_KEY;
     if (!k) {
       setSubmitting(false);
-      fail("Payments unavailable", "Online payments aren't configured yet. Choose cash at venue or contact support.");
+      fail("Payments unavailable", "Online payments aren't configured yet. " + (cashOk ? "Choose cash at venue or contact support." : "Please contact support."));
       return;
     }
     const rawOrderId = info.checkout_data?.order_id || info.order_id || info.provider_order_id;
@@ -371,6 +374,24 @@ export default function Book() {
   };
 
   /* Razorpay's result is only a claim; the backend checks the signature. */
+  /* Razorpay closed or failed: free the unpaid booking right away (like the
+     website), then take the seats back on this user's own 5-minute hold. If the
+     money was captured in the meantime the server confirms it instead. */
+  const abandon = async (): Promise<boolean> => {
+    const pend = pendingRef.current;
+    pendingRef.current = null;
+    if (!pend) return false;
+    const r = await safe(bookingsApi.cancelPending(pend.id), null);
+    const seats = picked.map((p) => p.id);
+    if (r?.confirmed) {
+      finish({ ref: r.booking_reference || pend.ref || "CONFIRMED", bookingId: pend.id, method: "ONLINE", seats, total, verified: true });
+      return true;
+    }
+    await syncHold(picked);
+    fetchBooked();
+    return false;
+  };
+
   const onPaid = async (r: RazorpaySuccess) => {
     const ctx = pay;
     setPay(null);
@@ -612,13 +633,17 @@ export default function Book() {
                     title="Pay online"
                     sub="UPI, cards, net banking · instant confirmation"
                   />
-                  <MethodCard
-                    active={method === "CASH"}
-                    onPress={() => setMethod("CASH")}
-                    icon={<Banknote size={20} color={method === "CASH" ? PICK : "#fff"} />}
-                    title="Cash at venue"
-                    sub={`Pay ${formatINR(total)} at the gate · pass issued now`}
-                  />
+                  {cashOk ? (
+                    <MethodCard
+                      active={method === "CASH"}
+                      onPress={() => setMethod("CASH")}
+                      icon={<Banknote size={20} color={method === "CASH" ? PICK : "#fff"} />}
+                      title="Cash at venue"
+                      sub={`Pay ${formatINR(total)} at the gate · pass issued now`}
+                    />
+                  ) : (
+                    <Txt size={12} style={{ color: "rgba(255,255,255,0.55)", marginLeft: 4 }}>The organiser accepts online payment only for this event.</Txt>
+                  )}
                 </Animated.View>
               ) : (
                 <Animated.View entering={FadeInDown.delay(140).duration(320)} style={[s.card, { borderColor: "rgba(52,211,153,0.4)", backgroundColor: "rgba(52,211,153,0.07)" }]}>
@@ -643,7 +668,7 @@ export default function Book() {
                 </View>
                 <View style={{ height: StyleSheet.hairlineWidth, backgroundColor: "rgba(255,255,255,0.12)", marginVertical: 14 }} />
                 <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "baseline" }}>
-                  <Txt size={15} font="sansBold" style={{ color: "#fff" }}>{method === "CASH" && total > 0 ? "Pay at venue" : "Total"}</Txt>
+                  <Txt size={15} font="sansBold" style={{ color: "#fff" }}>{payMethod === "CASH" && total > 0 ? "Pay at venue" : "Total"}</Txt>
                   <Txt size={20} font="sansBold" style={{ color: "#fff" }}>{total > 0 ? formatINR(total) : "Free"}</Txt>
                 </View>
               </Animated.View>
@@ -656,7 +681,7 @@ export default function Book() {
               <Txt size={12} tone="subtle">{picked.length} {picked.length === 1 ? "seat" : "seats"} · {picked.map((p) => p.id).join(", ")}</Txt>
             </View>
             <Button
-              label={submitting ? "Processing" : total === 0 ? "Get free pass" : method === "CASH" ? "Confirm booking" : `Pay ${formatINR(total)}`}
+              label={submitting ? "Processing" : total === 0 ? "Get free pass" : payMethod === "CASH" ? "Confirm booking" : `Pay ${formatINR(total)}`}
               size="lg"
               loading={submitting}
               disabled={closed}
@@ -675,15 +700,17 @@ export default function Book() {
         visible={!!pay}
         options={pay?.options || null}
         onSuccess={onPaid}
-        onFailure={(m) => {
+        onFailure={async (m) => {
           setPay(null);
+          if (await abandon()) return;
           setSubmitting(false);
           fail("Payment failed", m || "No amount was charged. Please try again.");
         }}
-        onDismiss={() => {
+        onDismiss={async () => {
           setPay(null);
+          if (await abandon()) return;
           setSubmitting(false);
-          alert("info", "Payment not completed", "Your seats are still reserved for you — tap Pay to finish, or switch to cash at venue.");
+          alert("info", "Payment not completed", "Nothing was charged. Your seats are held for a few more minutes — tap Pay to try again" + (cashOk ? ", or choose cash at venue." : "."));
         }}
       />
     </View>

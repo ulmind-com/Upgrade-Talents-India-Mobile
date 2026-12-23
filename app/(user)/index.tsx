@@ -403,8 +403,7 @@ export default function Home() {
         </Pressable>
         </View>
 
-        {/* Festive strip — trying Republic Day first; will switch by date (26 Jan / 15 Aug) */}
-        {/* Festive strip — Republic Day around 26 Jan, Independence Day around 15 Aug */}
+        {/* Festive strip — 26 Jan, 15 Aug, New Year fireworks 31 Dec – 2 Jan */}
         <FestiveStrip />
 
         {/* Explore — four glossy doors */}

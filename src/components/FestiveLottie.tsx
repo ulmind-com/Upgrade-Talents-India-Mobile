@@ -1,6 +1,25 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { View, useWindowDimensions } from "react-native";
 import LottieView from "lottie-react-native";
+import { NewYearFireworks, isNewYearDay } from "@/components/NewYearFireworks";
+
+/**
+ * Dev-only preview: set to `__DEV__ && true` to tour Independence Day →
+ * Republic Day → New Year, one minute each. Release builds always go by the date.
+ */
+const DEV_TOUR = __DEV__ && false;
+const TOUR = ["independence", "republic", "newyear"] as const;
+const TOUR_MS = 60000;
+
+function useDevTour() {
+  const [i, setI] = useState(0);
+  useEffect(() => {
+    if (!DEV_TOUR) return;
+    const id = setInterval(() => setI((x) => (x + 1) % TOUR.length), TOUR_MS);
+    return () => clearInterval(id);
+  }, []);
+  return DEV_TOUR ? TOUR[i] : null;
+}
 
 /**
  * A festive Lottie strip for the home screen (Republic Day, Independence Day…).
@@ -29,9 +48,9 @@ export function FestiveLottie({ source, crop = [0, 1], maxWidth = 520 }: { sourc
 
 type Festival = { key: string; month: number; day: number; source: any; crop: [number, number]; maxWidth?: number };
 
-/** Each strip shows from DAYS_BEFORE days ahead of the day through DAYS_AFTER days after it. */
-const DAYS_BEFORE = 3;
-const DAYS_AFTER = 1;
+/** Each strip shows on its own day only, every year (26 Jan, 15 Aug). */
+const DAYS_BEFORE = 0;
+const DAYS_AFTER = 0;
 
 const FESTIVALS: Festival[] = [
   // 26 January — Republic Day (wide canvas; artwork in ~15–45% of its height)
@@ -62,11 +81,14 @@ export function festivalFor(now: Date = new Date()): Festival | null {
 }
 
 /**
- * The home screen's festive strip: Republic Day around 26 Jan, Independence
- * Day around 15 Aug, nothing the rest of the year. Pulled snug to Explore.
+ * The home screen's festive strip: Republic Day on 26 Jan, Independence Day
+ * on 15 Aug, New Year fireworks 31 Dec – 2 Jan, nothing the rest of the year. Pulled snug to Explore.
  */
 export function FestiveStrip() {
-  const f = festivalFor();
+  const tour = useDevTour();
+  // New Year (31 Dec / 1 Jan) takes this slot with live fireworks
+  if (tour === "newyear" || (!tour && isNewYearDay())) return <NewYearFireworks />;
+  const f = tour ? FESTIVALS.find((x) => x.key === tour) || null : festivalFor();
   if (!f) return null;
   return (
     <View style={{ marginBottom: -14 }}>

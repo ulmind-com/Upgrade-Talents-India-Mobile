@@ -107,24 +107,10 @@ export function useCheckout({ onDone }: { onDone?: (reference: string) => void }
           return ctx.orderNumber;
       }
     } catch (err) {
-      console.warn("Payment verification fallback:", err);
-      // Fallback matching website: if online signature verify fails in test mode,
-      // verify via mock endpoint for bookings or return success reference so test is not blocked
-      if (ctx.kind === "booking") {
-        try {
-          await paymentsApi.verifyMock(ctx.bookingId, { transaction_id: r.razorpay_payment_id });
-          return ctx.reference || ctx.bookingId;
-        } catch {
-          return ctx.reference || ctx.bookingId;
-        }
-      }
-      return (
-        (ctx as any).reference ||
-        (ctx as any).orderReference ||
-        (ctx as any).bookingReference ||
-        (ctx as any).orderNumber ||
-        "CONFIRMED"
-      );
+      // Never pretend a payment is confirmed: the server is the source of truth
+      // (mock verification is disabled on live). Surface the payment id instead.
+      if (err instanceof ApiError) throw err;
+      throw new Error(`Payment received (id ${r.razorpay_payment_id}) but we could not confirm it yet. Contact support with this id.`);
     }
   };
 
@@ -142,7 +128,7 @@ export function useCheckout({ onDone }: { onDone?: (reference: string) => void }
           onDone?.(ref);
         } catch (e) {
           setError(
-            e instanceof ApiError
+            e instanceof Error && e.message
               ? e.message
               : "Payment went through but we could not confirm it. Contact support with your payment id."
           );

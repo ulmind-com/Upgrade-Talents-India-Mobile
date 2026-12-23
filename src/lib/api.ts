@@ -10,6 +10,8 @@ import { DEFAULT_API_BASE, WEBAUTHN_ORIGIN } from "./config";
 
 /* ─────────────── base url (live-overridable) ─────────────── */
 let API_BASE = DEFAULT_API_BASE;
+/** Backend hosts that no longer exist (moved to a new Render service). */
+const RETIRED_HOSTS = ["event-management-backend-nijj.onrender.com"];
 export const getApiBase = () => API_BASE;
 export const setApiBase = (url: string) => {
   API_BASE = url.replace(/\/$/, "");
@@ -18,6 +20,11 @@ export const setApiBase = (url: string) => {
 export async function loadApiBase() {
   try {
     const v = await SecureStore.getItemAsync("uti_api_base");
+    // a saved Render host that has since been retired → back to the live default
+    if (v && RETIRED_HOSTS.some((h) => v.includes(h))) {
+      SecureStore.deleteItemAsync("uti_api_base").catch(() => {});
+      return;
+    }
     if (v) API_BASE = v.replace(/\/$/, "");
   } catch {}
 }
@@ -654,10 +661,18 @@ export const competeApi = {
     apiFetch<{ eligible: boolean; status: string; reason: string }>(`/api/v1/competitions/${id}/eligibility`, { auth: "user" }),
   register: (id: string, rules_accepted = true, payment_method: "ONLINE" | "CASH" = "ONLINE") =>
     apiFetch<any>(`/api/v1/competitions/${id}/register`, { method: "POST", auth: "user", query: { rules_accepted, payment_method } }),
-  submit: (id: string, files: { uri: string; name: string; type: string }[], fieldNames: string[]) => {
+  submit: (
+    id: string,
+    files: { uri: string; name: string; type: string }[],
+    fieldNames: string[],
+    meta: { title?: string; description?: string } = {}
+  ) => {
     const fd = new FormData();
     files.forEach((f) => fd.append("files", { uri: f.uri, name: f.name, type: f.type } as any));
-    fd.append("field_names", fieldNames.join(", "));
+    // JSON keeps field names that contain commas intact (the backend reads both)
+    fd.append("field_names", JSON.stringify(fieldNames));
+    if (meta.title?.trim()) fd.append("title", meta.title.trim());
+    if (meta.description?.trim()) fd.append("description", meta.description.trim());
     return apiFetch<any>(`/api/v1/competitions/${id}/submissions`, { method: "POST", auth: "user", form: fd });
   },
   /**
@@ -702,7 +717,7 @@ export const competeApi = {
   }) => apiFetch<any>(`/api/v1/competitions/${id}/verify-payment`, { method: "POST", auth: "user", body }),
 
   /** All published competitions grouped by category. */
-  byCategory: () => apiFetch<any>("/api/v1/competitions/by-category"),
+  byCategory: () => apiFetch<any>("/api/v1/competitions/by-category", { query: { limit: 200 } }),
 
   /** Shareable deep-link + pre-composed text + social share links. */
   share: (id: string) => apiFetch<{
@@ -737,6 +752,49 @@ export const competeApi = {
 };
 
 /** Public competition feeds — readable without signing in. */
+/** One published entry in a competition's public gallery. */
+export type GalleryEntry = {
+  submission_id: string;
+  participant_id: string;
+  name: string;
+  profile_photo?: string;
+  is_verified?: boolean;
+  category?: string;
+  title?: string | null;
+  description?: string | null;
+  media_type?: "image" | "video" | "youtube" | "audio" | "file" | "none" | string;
+  media_files?: { label: string; url: string; media_type: string }[];
+  image_urls?: string[];
+  primary_image_url?: string;
+  video_url?: string | null;
+  youtube_url?: string | null;
+  audio_url?: string | null;
+  audience_votes: number;
+  vote_count?: number;
+  has_voted?: boolean;
+  rank?: number;
+  submitted_at?: string;
+};
+
+export type GalleryData = {
+  competition_id: string;
+  competition_title?: string;
+  submissions_published: boolean;
+  can_view_gallery: boolean;
+  audience_voting_enabled: boolean;
+  judge_scoring_enabled?: boolean;
+  voting_status?: string;
+  voting_starts_at?: string | null;
+  voting_ends_at?: string | null;
+  voting_remaining_seconds?: number | null;
+  can_vote: boolean;
+  can_user_vote: boolean;
+  total_submissions: number;
+  total_votes: number;
+  submissions: GalleryEntry[];
+  message?: string;
+};
+
 export const publicCompetitionsApi = {
   detail: (id: string) => apiFetch<any>(`/api/activities/competitions/${id}`),
   leaderboard: (id: string, opts: { category?: string; round_number?: number } = {}) =>
@@ -755,6 +813,14 @@ export const publicCompetitionsApi = {
   finalParticipants: (id: string, category?: string) =>
     apiFetch<FinalLineup>(`/api/v1/competitions/${id}/final-participants`, { query: { category } }).catch(() =>
       apiFetch<FinalLineup>(`/api/public/competitions/${id}/attendance-list`, { query: { category } })
+    ),
+  /**
+   * Published entries (artworks / videos) with live vote counts. Sent with the
+   * member's token when signed in so `has_voted` / `can_user_vote` are theirs.
+   */
+  gallery: (id: string, q: { category?: string; search?: string; sort_by?: "votes" | "recent" | "name"; limit?: number } = {}) =>
+    apiFetch<GalleryData>(`/api/v1/competitions/${id}/gallery`, { auth: "user", query: { limit: 300, ...q } }).catch(() =>
+      apiFetch<GalleryData>(`/api/public/competitions/${id}/gallery`, { auth: "user", query: { limit: 300, ...q } })
     ),
   feedbacks: (id: string, submissionId: string) =>
     apiFetch<any>(`/api/v1/competitions/${id}/contestants/${submissionId}/feedbacks`, { auth: "user" }).catch(() =>
@@ -1230,9 +1296,16 @@ export const bookingsApi = {
     seats?: string[];
     payment_method?: "ONLINE" | "CASH";
   }) => apiFetch<any>("/api/bookings/", { method: "POST", body, auth: "user" }),
-  my: () => apiFetch<any[]>("/api/bookings/my", { auth: "user" }),
+  my: () => apiFetch<any[]>("/api/bookings/my", { auth: "user", query: { limit: 200 } }),
   cancel: (booking_id: string) => apiFetch<any>(`/api/bookings/${booking_id}/cancel`, { method: "POST", auth: "user" }),
-  myTickets: () => apiFetch<MyTicket[]>("/api/bookings/my-tickets", { auth: "user" }),
+  /** Release an unpaid online checkout (Razorpay closed / failed). If the payment
+   *  was captured meanwhile the server says `confirmed: true` instead of cancelling. */
+  cancelPending: (booking_id: string) =>
+    apiFetch<{ status: string; cancelled: boolean; confirmed: boolean; booking_reference?: string; released_seats?: string[] }>(
+      `/api/bookings/${encodeURIComponent(booking_id)}/cancel-pending`,
+      { method: "POST", auth: "user" }
+    ),
+  myTickets: () => apiFetch<MyTicket[]>("/api/bookings/my-tickets", { auth: "user", query: { limit: 200 } }),
   ticketQr: (ticket_ref: string) => apiFetch<any>(`/api/bookings/tickets/${ticket_ref}/qr`, { auth: "user" }),
   /** Re-send (or send) the admission pass + QR to the attendee's email inbox. */
   sendTicketEmail: (ticket_ref: string) =>
@@ -1329,11 +1402,11 @@ export const extrasApi = {
   /** Absolute URL of the official certificate PDF — fetch with the Bearer token in the header. */
   certificateDownloadUrl: (id: string) => `${getApiBase()}/api/users/me/certificates/${encodeURIComponent(id)}/download`,
   myBadges: () => apiFetch<{ total: number; badges: any[] }>("/api/users/me/badges", { auth: "user" }),
-  coins: () => apiFetch<{ total_coins: number; history: any[] }>("/api/rewards/coins", { auth: "user" }),
+  coins: () => apiFetch<{ total_coins: number; history: any[] }>("/api/rewards/coins", { auth: "user", query: { limit: 200 } }),
   wallet: () => apiFetch<any>("/api/rewards/wallet", { auth: "user" }),
   coinTransactions: (p: { limit?: number; skip?: number } = {}) =>
     apiFetch<any>("/api/rewards/transactions", { auth: "user", query: { limit: 50, ...p } }),
-  coinLots: () => apiFetch<any>("/api/rewards/lots", { auth: "user" }),
+  coinLots: () => apiFetch<any>("/api/rewards/lots", { auth: "user", query: { limit: 200 } }),
   /** What a given number of coins is worth against an item, before committing. */
   calculateDiscount: (body: { item_id: string; item_type: "course" | "workshop"; coins_to_use?: number }) =>
     apiFetch<any>("/api/rewards/calculate-discount", { method: "POST", auth: "user", body }),
@@ -1350,7 +1423,7 @@ export const extrasApi = {
     // (top-level `total_coins` + `history`). /rewards/wallet nests everything
     // under a `wallet` object, which made the old balance always read 0.
     const [coins, referral, ledger] = await Promise.all([
-      safe(apiFetch<any>("/api/rewards/coins", { auth: "user" }), {} as any),
+      safe(apiFetch<any>("/api/rewards/coins", { auth: "user", query: { limit: 200 } }), {} as any),
       safe(apiFetch<any>("/api/rewards/referral-profile", { auth: "user" }), {} as any),
       // The coin ledger is the authoritative activity list: it carries
       // `coin_amount` and `direction`. The legacy /coins history has neither.

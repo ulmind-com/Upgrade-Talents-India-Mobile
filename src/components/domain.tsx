@@ -6,7 +6,7 @@ import { MapPin, Calendar, ArrowUpRight, Users, Bookmark, Sparkles, ChevronRight
 import { useTheme } from "@/theme/ThemeProvider";
 import { Txt } from "@/components/ui";
 import { AppImage } from "@/components/AppImage";
-import { formatINR, splitDate, formatEventDate, countdownParts, titleCase, isPastEvent, isDeadlinePassed } from "@/lib/format";
+import { formatINR, splitDate, formatEventDate, countdownParts, titleCase, isPastEvent, isLiveNow, isDeadlinePassed } from "@/lib/format";
 import { seatsLeft, type EventItem, type CourseItem } from "@/lib/api";
 import { playNavFeedback } from "@/lib/sound";
 
@@ -84,7 +84,7 @@ export function EventCard({
   index?: number;
 }) {
   const [bookmarked, setBookmarked] = useState(false);
-  const live = ev.event_status === "live";
+  const live = isLiveNow(ev);
   const over = isPastEvent(ev);
   const shut = !over && isDeadlinePassed(ev.registration_deadline);
 

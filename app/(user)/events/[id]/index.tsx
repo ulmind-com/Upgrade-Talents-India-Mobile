@@ -19,13 +19,14 @@ import { useAsync } from "@/lib/useAsync";
 import { Txt, Badge, Button, Card, SectionLabel, Skeleton } from "@/components/ui";
 import { ShareSheet } from "@/components/ShareSheet";
 import { EventVipSection } from "@/components/vip/EventVipSection";
+import { EventExtras } from "@/components/EventExtras";
 import { AppImage, PosterFill } from "@/components/AppImage";
 import { useParallaxHero } from "@/components/ParallaxHero";
 import { FadeInUp } from "@/components/FadeInUp";
 import { Countdown } from "@/components/domain";
 import { DottedGrid } from "@/components/patterns";
 import { InfoCard, InfoRow, DateChip } from "@/components/InfoRows";
-import { formatEventDate, formatINR, splitDate, isPastEvent, isDeadlinePassed, isBookable, isUsableImageUrl } from "@/lib/format";
+import { formatEventDate, formatINR, splitDate, isPastEvent, isLiveNow, isDeadlinePassed, isBookable, isUsableImageUrl } from "@/lib/format";
 
 const HERO = 380;
 
@@ -157,7 +158,7 @@ export default function EventDetail() {
             </View>
             <View style={{ flex: 1 }}>
               <View style={{ flexDirection: "row", gap: 8, marginBottom: 10 }}>
-                {ev.event_status === "live" ? null : over ? <Badge label={ev.event_status === "cancelled" ? "Cancelled" : "Ended"} tone={ev.event_status === "cancelled" ? "danger" : "neutral"} /> : deadlineOver ? <Badge label="Registration closed" tone="warning" /> : null}
+                {isLiveNow(ev) ? null : over ? <Badge label={ev.event_status === "cancelled" ? "Cancelled" : "Ended"} tone={ev.event_status === "cancelled" ? "danger" : "neutral"} /> : deadlineOver ? <Badge label="Registration closed" tone="warning" /> : null}
                 {!ev.price ? <Badge label="Free entry" tone="brand" /> : null}
                 {lowSeats ? <Badge label={`${seatsLeft} left`} tone="warning" /> : null}
               </View>
@@ -172,7 +173,7 @@ export default function EventDetail() {
           <View style={{ alignSelf: "center", width: 42, height: 5, borderRadius: 999, backgroundColor: c.border, marginTop: -14 }} />
 
           {/* Live now — a quiet line in the content, not a sticker on the poster */}
-          {ev.event_status === "live" ? <LiveLine /> : null}
+          {isLiveNow(ev) ? <LiveLine /> : null}
 
           {/* Registration shut before the event itself */}
           {deadlineOver && !over ? (
@@ -223,6 +224,9 @@ export default function EventDetail() {
               <Txt size={15} tone="muted" lh={24} style={{ textAlign: "justify" }}>{ev.description}</Txt>
             </View>
           </FadeInUp>
+
+          {/* Organiser extras: you should know · terms · socials */}
+          <EventExtras event={ev} />
 
           {/* VIP tiers for this event — renders nothing if there are none */}
           <EventVipSection eventId={String(ev._id)} eventTitle={ev.title} />

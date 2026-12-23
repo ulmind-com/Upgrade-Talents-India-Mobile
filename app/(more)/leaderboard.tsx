@@ -34,6 +34,8 @@ import {
   ArrowUpRight,
   Flag,
   Lock,
+  Medal,
+  ChevronRight,
 } from "lucide-react-native";
 import { useTheme } from "@/theme/ThemeProvider";
 import { publicApi, competeApi, safe, toRows, type ShareLinkData } from "@/lib/api";
@@ -472,6 +474,9 @@ export default function Leaderboard() {
   // Site origin from the backend's page_url (honours its FRONTEND_URL).
   const siteOrigin = /^https?:\/\/[^/]+/i.exec(shareData?.page_url || "")?.[0] || "https://upgradetalentsindia.in";
   const compTitle = selectedComp?.title || selectedComp?.name || "this competition";
+  /* Results declared → this board IS the official result (same look as live). */
+  const resultsOut =
+    selectedComp?.results_published === true || /^(FINAL|PUBLISHED)$/i.test(String(selectedComp?.result_status || ""));
   const shareMessage = (() => {
     const overall: Row[] = ((lbData as any)?.leaderboard as Row[]) || rawRows;
     const podium = overall
@@ -658,7 +663,7 @@ export default function Leaderboard() {
 
         <View style={styles.headerTitleWrap}>
           <Txt size={19} font="sansBold" style={{ color: "#FFFFFF", letterSpacing: -0.3 }}>
-            Leaderboard
+            {resultsOut ? "Final results" : "Leaderboard"}
           </Txt>
           {selectedComp ? (
             <Txt size={11} tone="subtle" numberOfLines={1} style={{ marginTop: 1 }}>
@@ -856,6 +861,33 @@ export default function Leaderboard() {
             })}
           </ScrollView>
         )}
+
+        {/* Results are in: a quiet banner, plus the member's own scorecard
+            (judge feedback + certificate) when they took part */}
+        {resultsOut ? (
+          <View style={{ marginHorizontal: 16, marginTop: 4, marginBottom: 10, gap: 8 }}>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8, alignSelf: "flex-start", backgroundColor: "rgba(52,211,153,0.12)", borderWidth: 1, borderColor: "rgba(52,211,153,0.35)", borderRadius: 999, paddingHorizontal: 12, height: 30 }}>
+              <Medal size={13} color="#34D399" />
+              <Txt size={11} font="sansBold" style={{ color: "#34D399", letterSpacing: 1 }}>RESULTS OUT · OFFICIAL STANDINGS</Txt>
+            </View>
+            {myStanding && sel ? (
+              <Pressable
+                onPress={() => router.push(`/(more)/competitions/${sel}/results`)}
+                accessibilityRole="button"
+                style={({ pressed }) => ({ flexDirection: "row", alignItems: "center", gap: 12, padding: 12, borderRadius: 16, backgroundColor: pressed ? "rgba(255,255,255,0.09)" : "rgba(255,255,255,0.06)", borderWidth: 1, borderColor: "rgba(255,255,255,0.10)" })}
+              >
+                <View style={{ width: 40, height: 40, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,209,102,0.14)" }}>
+                  <Txt size={15} font="sansExt" style={{ color: "#FFD166" }}>#{myStanding.rank}</Txt>
+                </View>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Txt size={14} font="sansBold" style={{ color: "#FFFFFF" }}>Your scorecard</Txt>
+                  <Txt size={11.5} style={{ color: "#9EA3B8" }} numberOfLines={1}>Judge feedback, score breakdown & certificate</Txt>
+                </View>
+                <ChevronRight size={18} color="#9EA3B8" />
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
 
         {/* Search Bar */}
         <View style={styles.searchBarWrap}>
@@ -1173,6 +1205,14 @@ export default function Leaderboard() {
             </Animated.View>
           </View>
         ) : (
+          lbData?.score_visible_for_public === false && !searching ? (
+          /* the organisers have the public board switched off — say so, don't fake "empty" */
+          <EmptyState
+            icon={<Lock size={26} color="#9EA3B8" />}
+            title="Standings are private for now"
+            subtitle="The organisers will reveal the leaderboard once judging wraps up. Check back soon."
+          />
+          ) : (
           <EmptyState
             icon={<Trophy size={28} color="#9EA3B8" />}
             title={searching ? "No contestant matches search" : activeCategory !== "ALL" ? `No one in ${activeCategory} yet` : "No rankings available"}
@@ -1184,6 +1224,7 @@ export default function Leaderboard() {
                   : "Scores will appear once judging or voting commences."
             }
           />
+          )
         )}
       </ScrollView>
 

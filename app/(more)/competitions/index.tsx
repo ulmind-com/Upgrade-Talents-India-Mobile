@@ -2,7 +2,7 @@ import React, { useMemo, useState } from "react";
 import { View, Pressable } from "react-native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { Trophy, Flame, Users, ArrowUpRight, CalendarDays, Lock, Gavel, History, Medal } from "lucide-react-native";
+import { Trophy, Flame, Users, ArrowUpRight, CalendarDays, Lock, Gavel, History, Medal, Heart } from "lucide-react-native";
 import { SubScreen } from "@/components/SubScreen";
 import { useTheme } from "@/theme/ThemeProvider";
 import { useSession } from "@/context/Session";
@@ -81,11 +81,15 @@ export function CompetitionsScreen({ asTab = false }: { asTab?: boolean }) {
   }, [liveCards, shelf.open]);
 
   const open = (id: string) => router.push(`/(more)/competitions/${id}`);
-  const openResults = (id: string) => router.push(`/(more)/competitions/${id}/results`);
+  const openResults = (id: string) => router.push(`/(more)/leaderboard?competition=${id}`);
   /* A finished competition with published results opens straight to the podium;
      everything else opens its detail. */
-  const hasResults = (comp: CompRow) => comp.results_published === true || String(comp.result_status || "").toUpperCase() === "FINAL";
-  const openComp = (comp: CompRow) => (hasResults(comp) ? openResults(compId(comp)) : open(compId(comp)));
+  const hasResults = (comp: CompRow) => comp.results_published === true || /^(FINAL|PUBLISHED)$/i.test(String(comp.result_status || ""));
+  // entries closed but the public gallery is taking votes → straight to the gallery
+  const openComp = (comp: CompRow) =>
+    hasResults(comp) ? openResults(compId(comp))
+    : galleryVoting(comp) && isOver(comp) ? router.push(`/(more)/competitions/${compId(comp)}/gallery`)
+    : open(compId(comp));
 
   return (
     <SubScreen
@@ -151,9 +155,9 @@ export function CompetitionsScreen({ asTab = false }: { asTab?: boolean }) {
           {/* ══ 3. over — the bottom of the shelf, stamped ══ */}
           {shelf.over.length ? (
             <View style={{ gap: 16, marginTop: activeComps.length ? 26 : 0 }}>
-              <Heading icon={<History size={14} color={c.fgSubtle} />} tone={c.fgSubtle} label={`Expired · ${shelf.over.length}`} />
+              <Heading icon={<History size={14} color={c.fgSubtle} />} tone={c.fgSubtle} label={`${shelf.over.some(hasResults) ? "Results & past" : "Expired"} · ${shelf.over.length}`} />
               <Txt size={12.5} tone="subtle" lh={18} style={{ marginTop: -6 }}>
-                These are done — entries are closed and the results are in. Kept here to look back on.
+                Entries are closed. Tap a result to see the final standings.
               </Txt>
               {shelf.over.map((comp, i) => (
                 <FadeInUp key={compId(comp) || i} delay={Math.min(i, 6) * 50}>
@@ -183,13 +187,25 @@ function Heading({ icon, label, tone }: { icon: React.ReactNode; label: string; 
   );
 }
 
+/** The organiser has published entries to the public gallery and results aren't out yet. */
+const galleryVoting = (comp: CompRow) =>
+  !!(comp.submissions_published || comp.gallery_published || comp.public_voting_gallery_enabled) &&
+  comp.results_published !== true && !/^(FINAL|PUBLISHED)$/i.test(String(comp.result_status || ""));
+const isOver = (comp: CompRow) => {
+  const d = compDeadline(comp);
+  return !!d && new Date(d).getTime() < Date.now();
+};
+
 function CompCard({ comp, i, over, live, onPress }: { comp: CompRow; i: number; over?: boolean; live?: boolean; onPress: () => void }) {
   const { c } = useTheme();
   const [g1, g2] = genz(i + 2);
   const id = compId(comp);
   const deadline = compDeadline(comp);
   const ended = over ? endedAgo(deadline) : null;
-  const resultOut = comp.results_published === true || String(comp.result_status || "").toUpperCase() === "FINAL";
+  const resultOut = comp.results_published === true || /^(FINAL|PUBLISHED)$/i.test(String(comp.result_status || ""));
+  const voting = galleryVoting(comp);
+  // a closed competition still taking gallery votes keeps its colour
+  const drained = over && !resultOut && !voting;
 
   return (
     <Pressable onPress={onPress} style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.985 : 1 }] })}>
@@ -209,7 +225,12 @@ function CompCard({ comp, i, over, live, onPress }: { comp: CompRow; i: number; 
                 </Txt>
               </View>
             )}
-            {live ? (
+            {voting ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(255,56,92,0.9)", borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 }}>
+                <Heart size={10} color="#fff" fill="#fff" />
+                <Txt size={9.5} font="sansBold" style={{ color: "#fff", letterSpacing: 1 }}>GALLERY VOTING</Txt>
+              </View>
+            ) : live ? (
               <View style={{ flexDirection: "row", alignItems: "center", gap: 5, backgroundColor: "rgba(255,56,92,0.9)", borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 }}>
                 <View style={{ width: 6, height: 6, borderRadius: 999, backgroundColor: "#fff" }} />
                 <Txt size={9.5} font="sansBold" style={{ color: "#fff", letterSpacing: 1 }}>VOTING LIVE</Txt>
@@ -227,8 +248,8 @@ function CompCard({ comp, i, over, live, onPress }: { comp: CompRow; i: number; 
             <Txt size={20} font="display" tracking={-0.5} lh={23} numberOfLines={2} style={{ color: "#fff" }}>{comp.title || comp.name}</Txt>
           </View>
 
-          {/* Over: the colour drains and the stamp lands. */}
-          {over ? (
+          {/* Over: the colour drains and the stamp lands — unless results are out */}
+          {drained ? (
             <>
               <View pointerEvents="none" style={{ position: "absolute", left: 0, top: 0, right: 0, bottom: 0, backgroundColor: "rgba(6,8,16,0.52)" }} />
               <ExpiredStamp size={18} style={{ position: "absolute", top: 16, right: 10 }} />
@@ -237,7 +258,7 @@ function CompCard({ comp, i, over, live, onPress }: { comp: CompRow; i: number; 
         </RatioImage>
 
         {/* body */}
-        <View style={{ padding: 14, gap: 11, opacity: over ? 0.78 : 1 }}>
+        <View style={{ padding: 14, gap: 11, opacity: drained ? 0.78 : 1 }}>
           {ended ? (
             <Txt size={12} font="sansSemi" style={{ color: "#ff9b9b" }}>{ended}</Txt>
           ) : comp.description ? (
@@ -275,7 +296,21 @@ function CompCard({ comp, i, over, live, onPress }: { comp: CompRow; i: number; 
             <Txt size={11} font="monoMed" tone="subtle" tracking={1.5} uppercase>
               {titleCase(comp.result_status || comp.status) || (comp.is_published ? "Open" : "Draft")}
             </Txt>
-            {over ? (
+            {resultOut ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999, overflow: "hidden", paddingHorizontal: 14, height: 36 }}>
+                <LinearGradient colors={["#34D399", "#10B981"] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", width: "100%", height: "100%" }} />
+                <Trophy size={14} color="#04261A" />
+                <Txt size={12.5} font="sansBold" style={{ color: "#04261A" }} uppercase tracking={0.5}>View results</Txt>
+                <ArrowUpRight size={15} color="#04261A" />
+              </View>
+            ) : voting ? (
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6, borderRadius: 999, overflow: "hidden", paddingHorizontal: 14, height: 36 }}>
+                <LinearGradient colors={["#FF5A7A", "#FF385C"] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ position: "absolute", width: "100%", height: "100%" }} />
+                <Heart size={14} color="#fff" fill="#fff" />
+                <Txt size={12.5} font="sansBold" style={{ color: "#fff" }} uppercase tracking={0.5}>Vote now</Txt>
+                <ArrowUpRight size={15} color="#fff" />
+              </View>
+            ) : over ? (
               <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, borderRadius: 999, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2, paddingHorizontal: 14, height: 36 }}>
                 <Txt size={12.5} font="sansBold" tone="muted" uppercase tracking={0.5}>{resultOut ? "See results" : "View"}</Txt>
                 <ArrowUpRight size={15} color={c.fgMuted} />

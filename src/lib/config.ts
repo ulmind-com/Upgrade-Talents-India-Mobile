@@ -11,9 +11,9 @@ import Constants from "expo-constants";
 const fromExtra = (Constants.expoConfig?.extra as any)?.apiBaseUrl as string | undefined;
 const fromEnv = process.env.EXPO_PUBLIC_API_BASE_URL;
 
-const RENDER_API = "https://event-management-backend-nijj.onrender.com";
+const API_HOST = "https://api.upgradetalentsindia.in";
 
-export const DEFAULT_API_BASE = (fromEnv || fromExtra || RENDER_API).replace(/\/$/, "");
+export const DEFAULT_API_BASE = (fromEnv || fromExtra || API_HOST).replace(/\/$/, "");
 
 /**
  * The WebAuthn origin the app presents for passkey sign-in. The backend derives

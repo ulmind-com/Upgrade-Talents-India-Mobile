@@ -2,7 +2,7 @@
   "expo": {
     "name": "Upgrade Talents India",
     "slug": "Upgrade-Talents-India-App",
-    "version": "1.0.0",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/Logo/app-icon-centered-512.png",
     "scheme": "uti",
@@ -97,7 +97,7 @@
       "typedRoutes": true
     },
     "extra": {
-      "apiBaseUrl": "https://event-management-backend-nijj.onrender.com",
+      "apiBaseUrl": "https://api.upgradetalentsindia.in",
       "google": {
         "webClientId": "618767397707-nfcedk5skrgfcm0g9djeshs3oniqcurn.apps.googleusercontent.com"
       },

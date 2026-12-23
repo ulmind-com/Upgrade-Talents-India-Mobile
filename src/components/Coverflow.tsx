@@ -5,7 +5,7 @@ import { MapPin, Ticket } from "lucide-react-native";
 import { useTheme } from "@/theme/ThemeProvider";
 import { Txt, Badge } from "@/components/ui";
 import { AppImage } from "@/components/AppImage";
-import { formatINR, splitDate } from "@/lib/format";
+import { formatINR, splitDate, isLiveNow } from "@/lib/format";
 import type { EventItem } from "@/lib/api";
 
 const W = Dimensions.get("window").width;
@@ -60,7 +60,7 @@ export function Coverflow({ events, onOpen }: { events: EventItem[]; onOpen: (id
                   <AppImage uri={ev.image_url} seed={ev._id || i} style={{ width: "100%", height: "100%" }} />
                   <LinearGradient colors={["rgba(4,5,12,0.1)", "transparent", "rgba(4,5,12,0.92)"] as any} locations={[0, 0.4, 1]} style={{ position: "absolute", width: "100%", height: "100%" }} />
                   <View style={{ position: "absolute", top: 12, left: 12, flexDirection: "row", gap: 6 }}>
-                    {ev.event_status === "live" ? <Badge label="Live" tone="live" /> : <Badge label={`${d.day} ${d.month}`} tone="brand" />}
+                    {isLiveNow(ev) ? <Badge label="Live" tone="live" /> : <Badge label={`${d.day} ${d.month}`} tone="brand" />}
                   </View>
                   <View style={{ position: "absolute", bottom: 14, left: 14, right: 14 }}>
                     <Txt size={18} font="heroSemi" lh={22} numberOfLines={2} style={{ color: "#fff" }}>{ev.title}</Txt>

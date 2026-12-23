@@ -6,8 +6,10 @@ import { Image } from "expo-image";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Shine } from "@/components/Shine";
 import { EntryFlow, type EntryCategory } from "@/components/competition/EntryFlow";
+import { SubmittedEntry } from "@/components/competition/SubmittedEntry";
+import * as Clipboard from "expo-clipboard";
 import { RegistrationSuccess, type RegistrationResult } from "@/components/RegistrationSuccess";
-import { View, Pressable, Animated, Modal } from "react-native";
+import { View, Pressable, Animated, Modal, TextInput } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import * as SecureStore from "expo-secure-store";
@@ -22,6 +24,8 @@ import {
   FolderOpen,
   Users,
   Ticket,
+  Copy,
+  X,
 } from "lucide-react-native";
 import { SubScreen } from "@/components/SubScreen";
 import { ParallaxDetailScreen } from "@/components/ParallaxHero";
@@ -47,6 +51,12 @@ type Asset = { uri: string; name: string; type: string };
 const REG_KEY = "uti_comp_registrations";
 const VOTE_KEY = "uti_comp_votes";
 const PODIUM = ["#ffd56b", "#cfd8e3", "#e8a87c"];
+const HINT = {
+  audio: "Tap to attach music — any audio or video file",
+  image: "Tap to pick the photo of your work",
+  video: "Tap to attach your video",
+  any: "Tap to attach photo / video / file",
+} as const;
 
 export default function CompetitionDetail() {
   const { c } = useTheme();
@@ -72,6 +82,12 @@ export default function CompetitionDetail() {
 
   const [registered, setRegistered] = useState(false);
   const [regInfo, setRegInfo] = useState<any | null>(null);
+  // re-uploading over an entry already on file (Replace music / entry)
+  const [editing, setEditing] = useState(false);
+  const [entryTitle, setEntryTitle] = useState("");
+  const [entryCaption, setEntryCaption] = useState("");
+  // deadlines are judged against when the screen opened (pull-to-refresh re-mounts data, not this)
+  const [nowMs] = useState(() => Date.now());
   /** Registered, but the entry fee isn't paid yet (online order left open). */
   const [pendingReg, setPendingReg] = useState<any | null>(null);
   const [rules, setRules] = useState(false);
@@ -151,7 +167,8 @@ export default function CompetitionDetail() {
         const ok = !!reg?.is_registered && reg.is_confirmed !== false && !dead;
         setRegistered(ok);
         setRegInfo(ok ? reg : null);
-        setSubmitted(ok && !!(reg.has_submitted || reg.submission_id));
+        // a bare live-stage record isn't an entry — only real uploaded media counts
+        setSubmitted(ok && !!(reg.has_submitted || Object.keys(reg.submission_files || {}).length));
         // registered but the online fee is still unpaid — offer to finish it
         setPendingReg(!ok && reg?.is_registered && !dead ? reg : null);
       })
@@ -167,7 +184,16 @@ export default function CompetitionDetail() {
   }, [id, user?.email, regTick]);
 
   const feeAmt = Number(comp?.participation_fee ?? comp?.entry_fee ?? comp?.fee ?? 0);
-  const fields: { name: string; required?: boolean }[] = comp?.dynamic_submission_fields || [];
+  const fields: { name: string; required?: boolean; type?: string; max_size_mb?: number }[] = comp?.dynamic_submission_fields || [];
+  /** What a slot takes, from its type (IMAGE / VIDEO / AUDIO) or, failing that, its name. */
+  const kindOf = (f: { name: string; type?: string }): "audio" | "image" | "video" | "any" => {
+    const t = String(f.type || "").toUpperCase();
+    if (t === "AUDIO" || (!t && /audio|music|song|track|mp3/i.test(f.name))) return "audio";
+    if (t === "IMAGE" || (!t && /image|photo|drawing|art|picture|painting/i.test(f.name))) return "image";
+    if (t === "VIDEO" || (!t && /video/i.test(f.name))) return "video";
+    return "any";
+  };
+  const visualEntry = fields.some((f) => kindOf(f) === "image" || kindOf(f) === "video");
   // the member's age from their profile DOB — drives "Eligible / Age N / Open age"
   const userAge = ageFromDob((user as any)?.date_of_birth || (user as any)?.dob);
   const entryCats: EntryCategory[] = (Array.isArray((comp as any)?.categories) ? (comp as any).categories : [])
@@ -192,8 +218,15 @@ export default function CompetitionDetail() {
   })();
   const hasFee = feeAmt > 0 || entryCats.some((x) => x.fee > 0);
   const deadline = comp?.registration_deadline;
-  const open = !deadline || new Date(deadline).getTime() > Date.now();
-  const step: "register" | "submit" | "done" = !registered ? "register" : fields.length && !submitted ? "submit" : "done";
+  const open = !deadline || new Date(deadline).getTime() > nowMs;
+  // entries can be swapped until the submission deadline (falls back to registration's)
+  const subDeadline = comp?.submission_deadline || deadline;
+  const subOpen = !subDeadline || new Date(subDeadline).getTime() > nowMs;
+  const galleryLive = !!(comp?.submissions_published || comp?.gallery_published || comp?.public_voting_gallery_enabled);
+  const showGallery = comp?.audience_voting_enabled !== false && (galleryLive || (visualEntry && comp?.audience_voting_enabled === true));
+  const step: "register" | "submit" | "done" = !registered ? "register" : fields.length && (!submitted || editing) ? "submit" : "done";
+  const resultsOut = comp?.results_published === true || String(comp?.result_status || "").toUpperCase() === "FINAL";
+  const canReplace = !!fields.length && subOpen && !resultsOut && !galleryLive;
 
   // inside the entry flow (a Modal, above the toast layer) errors show inline
   const flash = (tone: "success" | "error", text: string, title?: string) =>
@@ -217,18 +250,36 @@ export default function CompetitionDetail() {
   /* Picking an entry file: first ask where from — the photo/video gallery or
      the phone's files (documents, audio, video, anything) — then open that. */
   const [pickFor, setPickFor] = useState<string | null>(null);
-  const pick = (name: string) => setPickFor(name);
+  // music slots go straight to the phone's files — any audio, WhatsApp notes or a
+  // video (the server pulls the sound out and converts it to MP3)
+  const pick = (f: { name: string; type?: string }) => {
+    const k = kindOf(f);
+    if (k === "audio") return fromFiles(f.name, "audio");
+    if (k === "image") return fromGallery(f.name, "images");
+    setPickFor(f.name);
+  };
 
-  const fromGallery = async (name: string) => {
-    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ["images", "videos"], quality: 0.7 });
+  const fromGallery = async (name: string, only?: "images" | "videos") => {
+    const f = fields.find((x) => x.name === name);
+    const k = f ? kindOf(f) : "any";
+    const media: ("images" | "videos")[] = only ? [only] : k === "video" ? ["videos"] : k === "image" ? ["images"] : ["images", "videos"];
+    // artworks go up at full quality — judges and voters see the real thing
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: media, quality: k === "image" ? 1 : 0.8 });
     if (!res.canceled && res.assets?.[0]) {
       const a = res.assets[0];
-      setFiles((s) => ({ ...s, [name]: { uri: a.uri, name: a.fileName || a.uri.split("/").pop() || "entry", type: a.mimeType || (a.type === "video" ? "video/mp4" : "image/jpeg") } }));
+      const type = a.mimeType || (a.type === "video" ? "video/mp4" : "image/jpeg");
+      // backend validates by extension, so never send a bare name
+      let fname = a.fileName || a.uri.split("/").pop() || "entry";
+      if (!/\.[a-z0-9]{2,5}$/i.test(fname)) fname += "." + (type.split("/")[1] || "jpg").replace("jpeg", "jpg").replace("quicktime", "mov");
+      setFiles((s) => ({ ...s, [name]: { uri: a.uri, name: fname, type } }));
     }
   };
 
-  const fromFiles = async (name: string) => {
-    const res = await DocumentPicker.getDocumentAsync({ type: "*/*", copyToCacheDirectory: true, multiple: false });
+  const fromFiles = async (name: string, only?: "audio") => {
+    const f = fields.find((x) => x.name === name);
+    const k = only || (f ? kindOf(f) : "any");
+    const type = k === "audio" ? ["audio/*", "video/*"] : k === "video" ? ["video/*"] : k === "image" ? ["image/*"] : "*/*";
+    const res = await DocumentPicker.getDocumentAsync({ type, copyToCacheDirectory: true, multiple: false });
     if (!res.canceled && res.assets?.[0]) {
       const a = res.assets[0];
       setFiles((s) => ({ ...s, [name]: { uri: a.uri, name: a.name || a.uri.split("/").pop() || "entry", type: a.mimeType || "application/octet-stream" } }));
@@ -294,10 +345,12 @@ export default function CompetitionDetail() {
     setBusy("sub");
     try {
       const names = fields.map((f) => f.name).filter((n) => files[n]);
-      await competeApi.submit(String(id), names.map((n) => files[n]), names);
-      setSubmitted(true); setFiles({});
+      await competeApi.submit(String(id), names.map((n) => files[n]), names, visualEntry ? { title: entryTitle, description: entryCaption } : {});
+      const replaced = editing;
+      setSubmitted(true); setFiles({}); setEditing(false); setEntryTitle(""); setEntryCaption("");
+      setRegTick((t) => t + 1); // re-read what the server now has on file
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      flash("success", "Entry submitted. Good luck!", "Submitted");
+      flash("success", replaced ? (visualEntry ? "Your new entry replaces the old one for the organiser and judges." : "Your new track is live — admin, stage and judges get it automatically.") : visualEntry && comp?.audience_voting_enabled ? "Entry submitted. It goes public for voting once the organiser publishes the gallery." : "Entry submitted. Good luck!", replaced ? "Entry replaced" : "Submitted");
     } catch (e) { flash("error", e instanceof ApiError ? e.message : "Submission failed."); }
     finally { setBusy(null); }
   };
@@ -532,10 +585,22 @@ export default function CompetitionDetail() {
           {registered && regInfo ? (
             <View style={{ borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2, padding: 12, gap: 8 }}>
               {regInfo.registration_reference ? (
-                <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
-                  <Txt size={11.5} tone="subtle">Reference</Txt>
-                  <Txt size={12.5} font="mono" numberOfLines={1} style={{ flexShrink: 1 }}>{regInfo.registration_reference}</Txt>
-                </View>
+                <Pressable
+                  onPress={async () => {
+                    await Clipboard.setStringAsync(String(regInfo.registration_reference)).catch(() => {});
+                    Haptics.selectionAsync().catch(() => {});
+                    popup.show("success", "Copied", "Pass number copied to clipboard.");
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy pass number"
+                  style={({ pressed }) => ({ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10, opacity: pressed ? 0.6 : 1 })}
+                >
+                  <Txt size={11.5} tone="subtle">Pass no.</Txt>
+                  <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 1 }}>
+                    <Txt size={12.5} font="mono" numberOfLines={1} style={{ flexShrink: 1 }}>{regInfo.registration_reference}</Txt>
+                    <Copy size={13} color={c.fgMuted} />
+                  </View>
+                </Pressable>
               ) : null}
               <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
                 <Txt size={11.5} tone="subtle">Payment</Txt>
@@ -631,20 +696,64 @@ export default function CompetitionDetail() {
             </>
           ) : step === "submit" ? (
             <>
-              <Txt size={13.5} tone="muted">Upload your entry to complete your participation.</Txt>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                <Txt size={13.5} tone="muted" lh={19} style={{ flex: 1 }}>
+                  {editing ? "Pick the new file — it replaces your current entry for admin, stage and judges." : "Upload your entry to complete your participation."}
+                </Txt>
+                {editing ? (
+                  <Pressable
+                    onPress={() => { setEditing(false); setFiles({}); }}
+                    hitSlop={10}
+                    accessibilityRole="button"
+                    accessibilityLabel="Keep current entry"
+                    style={{ width: 30, height: 30, borderRadius: 999, alignItems: "center", justifyContent: "center", backgroundColor: c.surface2 }}
+                  >
+                    <X size={15} color={c.fg} />
+                  </Pressable>
+                ) : null}
+              </View>
               {fields.map((f) => (
-                <Pressable key={f.name} onPress={() => pick(f.name)} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, borderRadius: 14, borderWidth: 1.5, borderStyle: "dashed", borderColor: files[f.name] ? g1 : c.borderStrong, paddingHorizontal: 14 }}>
+                <Pressable key={f.name} onPress={() => pick(f)} style={{ flexDirection: "row", alignItems: "center", gap: 12, minHeight: 56, borderRadius: 14, borderWidth: 1.5, borderStyle: "dashed", borderColor: files[f.name] ? g1 : c.borderStrong, paddingHorizontal: 14 }}>
                   <View style={{ width: 36, height: 36, borderRadius: 11, alignItems: "center", justifyContent: "center", backgroundColor: g1 + "22" }}>
                     {files[f.name] ? <Check size={17} color={c.success} /> : <Upload size={17} color={g1} />}
                   </View>
                   <View style={{ flex: 1 }}>
                     <Txt size={13.5} font="sansSemi">{titleCase(f.name)}{f.required ? " *" : ""}</Txt>
-                    <Txt size={11.5} tone={files[f.name] ? "accent" : "subtle"} numberOfLines={1}>{files[f.name]?.name || "Tap to attach photo / video"}</Txt>
+                    <Txt size={11.5} tone={files[f.name] ? "accent" : "subtle"} numberOfLines={1}>{files[f.name]?.name || HINT[kindOf(f)] + (f.max_size_mb ? ` · up to ${Math.round(f.max_size_mb)} MB` : "")}</Txt>
                   </View>
                 </Pressable>
               ))}
-              <Button label="Submit entry" full size="lg" loading={busy === "sub"} onPress={submit} icon={<Check size={16} color={c.onAccent} />} />
+              {visualEntry ? (
+                <View style={{ gap: 8 }}>
+                  <TextInput
+                    value={entryTitle}
+                    onChangeText={setEntryTitle}
+                    placeholder="Title of your work (optional)"
+                    placeholderTextColor={c.fgSubtle}
+                    maxLength={80}
+                    style={{ height: 48, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2, paddingHorizontal: 14, color: c.fg, fontSize: 14 }}
+                  />
+                  <TextInput
+                    value={entryCaption}
+                    onChangeText={setEntryCaption}
+                    placeholder="A line about it — shown with your entry in the gallery (optional)"
+                    placeholderTextColor={c.fgSubtle}
+                    maxLength={300}
+                    multiline
+                    style={{ minHeight: 70, borderRadius: 14, borderWidth: 1, borderColor: c.border, backgroundColor: c.surface2, paddingHorizontal: 14, paddingTop: 12, color: c.fg, fontSize: 14, textAlignVertical: "top" }}
+                  />
+                </View>
+              ) : null}
+              <Button label={editing ? "Replace entry" : "Submit entry"} full size="lg" loading={busy === "sub"} onPress={submit} icon={<Check size={16} color={c.onAccent} />} />
             </>
+          ) : regInfo && (Object.keys(regInfo.submission_files || {}).length || regInfo.audio_url || regInfo.submission_url) ? (
+            <SubmittedEntry
+              info={regInfo}
+              accent={g1}
+              canReplace={canReplace}
+              onReplace={() => { setFiles({}); setEditing(true); }}
+              badge={galleryLive ? "Live in gallery" : null}
+            />
           ) : (
             <View style={{ alignItems: "center", gap: 8, paddingVertical: 8 }}>
               <View style={{ width: 54, height: 54, borderRadius: 999, borderWidth: 3, borderColor: c.success, alignItems: "center", justifyContent: "center" }}>
@@ -709,10 +818,38 @@ export default function CompetitionDetail() {
       <LiveStage compId={String(id)} live={comp.event_status === "live" || String(comp.result_status || "").toUpperCase() === "LIVE"} />
       <RoundsJourney compId={String(id)} />
 
+      {/* ── Public gallery & voting (art / video competitions) ── */}
+      {showGallery ? (
+        <Pressable
+          onPress={() => { Haptics.selectionAsync().catch(() => {}); router.push(`/(more)/competitions/${id}/gallery`); }}
+          style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.985 : 1 }], marginBottom: 16 })}
+        >
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 14, borderRadius: 22, borderWidth: 1, borderColor: galleryLive ? g1 + "66" : c.border, backgroundColor: c.surface, padding: 16 }}>
+            <View style={{ width: 46, height: 46, borderRadius: 14, alignItems: "center", justifyContent: "center", backgroundColor: g1 + "22" }}>
+              <ImageIcon size={22} color={g1} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                <Txt size={16} font="sansBold">Gallery & voting</Txt>
+                {galleryLive && comp.voting_status === "OPEN" ? (
+                  <View style={{ paddingHorizontal: 7, height: 18, borderRadius: 999, backgroundColor: "#22C55E22", justifyContent: "center" }}>
+                    <Txt size={9.5} font="sansExt" style={{ color: "#22C55E" }}>LIVE</Txt>
+                  </View>
+                ) : null}
+              </View>
+              <Txt size={12.5} tone="muted" numberOfLines={2} style={{ marginTop: 2 }}>
+                {galleryLive ? "See every entry and vote for your favourites" : "Opens once submissions close and the organiser publishes entries"}
+              </Txt>
+            </View>
+            <ChevronRight size={20} color={c.fgSubtle} />
+          </View>
+        </Pressable>
+      ) : null}
+
       {/* ── Official results, once declared ── */}
       {comp.results_published === true || String(comp.result_status || "").toUpperCase() === "FINAL" ? (
         <Pressable
-          onPress={() => router.push(`/(more)/competitions/${id}/results`)}
+          onPress={() => router.push(`/(more)/leaderboard?competition=${id}`)}
           style={({ pressed }) => ({ transform: [{ scale: pressed ? 0.985 : 1 }], marginBottom: 16, borderRadius: 18, overflow: "hidden" })}
         >
           <LinearGradient colors={[g1, g2] as any} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 15 }}>
