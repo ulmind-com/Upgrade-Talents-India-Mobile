@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
 import { publicApi, safe, type LiveEventItem } from "@/lib/api";
+import { cached } from "@/lib/cache";
 import { airState, publishedInOrder } from "@/lib/live";
 
 /**
@@ -24,7 +25,8 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const load = useCallback(async () => {
-    const hp = await safe(publicApi.homepage(), null as any);
+    // same key as the home screen: launch makes ONE homepage request, not two
+    const hp = await safe(cached("homepage", () => publicApi.homepage(), { fresh: 60_000 }), null as any);
     if (hp && Array.isArray(hp.live_events)) {
       rows.current = publishedInOrder(hp.live_events);
       evaluate();

@@ -1,7 +1,7 @@
 import React, { useRef, useState } from "react";
 import { useLive } from "@/context/Live";
 import { FestiveStrip } from "@/components/FestiveLottie";
-import { compImage } from "@/lib/competition";
+import { compImage, compDeadline, isCompOver } from "@/lib/competition";
 import { View, Pressable, ScrollView, RefreshControl, Animated, Linking } from "react-native";
 import { useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
@@ -61,6 +61,24 @@ const EMPTY: HomepagePayload = {
   courses: [], workshops: [], contest_promotions: [], app_promotion: null, contact: null, important_links: [],
 };
 
+/* Home competitions rail: the 2 newest competitions (same list the website
+   and "See all" show); "See all" has the rest. */
+type RailState = "open" | "voting" | "results" | "closed";
+function railState(x: any): RailState {
+  const results = x.results_published === true || /^(FINAL|PUBLISHED)$/i.test(String(x.result_status || ""));
+  if (results) return "results";
+  if (x.submissions_published || x.gallery_published || x.public_voting_gallery_enabled) return "voting";
+  return isCompOver(x) ? "closed" : "open";
+}
+const HOME_COMPS = 2;
+function latestForRail(list: any[]): any[] {
+  const born = (x: any) => new Date(x.created_at || x.updated_at || 0).getTime() || 0;
+  return list
+    .filter((x) => x && x.is_deleted !== true)
+    .sort((a, b) => born(b) - born(a))
+    .slice(0, HOME_COMPS);
+}
+
 function greeting() {
   const h = new Date().getHours();
   if (h < 12) return "Good morning";
@@ -86,7 +104,8 @@ export default function Home() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { user } = useSession();
-  const { data, loading, refreshing, refresh } = useAsync(() => safe(publicApi.homepage(), EMPTY), []);
+  // offline-first: last homepage shows instantly, the fresh one swaps in quietly
+  const { data, loading, refreshing, refresh } = useAsync(() => publicApi.homepage(), [], { cache: "homepage", fresh: 60_000 });
   const hp = data || EMPTY;
   const scrollY = useRef(new Animated.Value(0)).current;
   const [selectedReview, setSelectedReview] = useState<TestimonialItem | null>(null);
@@ -94,13 +113,15 @@ export default function Home() {
   const unread = useAsync(
     () => (user ? safe(extrasApi.unreadCount(), { unread_count: 0 } as any) : Promise.resolve({ unread_count: 0 } as any)),
     [user?.email],
-    { refetchOnFocus: true }
+    { refetchOnFocus: true, cache: `u:${user?.email || "guest"}:unread`, fresh: 0, persist: false }
   );
   const unreadCount = Number(unread.data?.unread_count ?? 0);
 
   /* Real competitions beat promo banners — the banner is only the fallback
      for when the admin has published art but no live competition yet. */
-  const compQ = useAsync(() => safe(publicApi.upcomingCompetitions({ limit: 10 }), [] as any[]), []);
+  /* Same list (and cache key) as the Competitions screen — /competitions/upcoming
+     only returns a subset, so the rail showed one card while "See all" had more. */
+  const compQ = useAsync(() => publicApi.competitions(), [], { cache: "competitions", fresh: 60_000 });
 
   /* Pull-to-refresh reloads every section on the screen, not just the
      homepage payload: competitions spotlight, unread count, the live dock
@@ -144,20 +165,23 @@ export default function Home() {
   };
 
   const compRail: RailItem[] = React.useMemo(() => {
-    const live = Array.isArray(compQ.data) ? compQ.data : [];
+    const live = latestForRail(Array.isArray(compQ.data) ? compQ.data : []);
     if (live.length) {
-      return live.slice(0, 8).map((x: any) => {
+      return live.map((x: any) => {
         const id = String(x._id || x.id || "");
-        const closes = x.registration_end || x.registration_deadline || x.end_date;
+        const closes = compDeadline(x);
+        const st = railState(x);
         return {
           id,
           title: x.title || x.name || "Competition",
           image: compImage(x) || x.thumbnail || null,
-          sub: closes
-            ? `Entries close ${formatEventDate(closes)}`
-            : x.start_date
-              ? formatEventDate(x.start_date)
-              : undefined,
+          sub:
+            st === "results" ? "Results are out"
+            : st === "voting" ? "Gallery voting is live"
+            : st === "closed" ? "Entries closed"
+            : closes ? `Entries close ${formatEventDate(closes)}`
+            : x.start_date ? formatEventDate(x.start_date)
+            : undefined,
           onPress: () => router.push(`/(more)/competitions/${id}`),
         };
       });

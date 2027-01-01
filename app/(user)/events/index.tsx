@@ -150,7 +150,7 @@ export default function Events() {
   useFocusEffect(useCallback(() => { noteEventsListSeen(); }, []));
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState("all");
-  const { data, loading, error, refreshing, refresh, reload } = useAsync(() => publicApi.upcomingEvents({ limit: 50 }), []);
+  const { data, loading, error, refreshing, refresh, reload } = useAsync(() => publicApi.upcomingEvents({ limit: 50 }), [], { cache: "events", fresh: 60_000 });
 
   const rows = useMemo(() => {
     let list = data || [];

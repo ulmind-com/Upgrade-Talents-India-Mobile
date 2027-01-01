@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import * as SecureStore from "expo-secure-store";
 import { adminAuthApi, authApi, loadApiBase, tokenStore, getApiBase, setUnauthorizedHandler, ApiError } from "@/lib/api";
+import { clearUserCache } from "@/lib/cache";
 import { unregisterPush } from "@/lib/push";
 import { googleSignOut } from "@/lib/googleAuth";
 
@@ -138,6 +139,7 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
     googleSignOut();
     await tokenStore.setUser(null);
     SecureStore.deleteItemAsync(USER_KEY).catch(() => {});
+    clearUserCache(); // the next account must never see this one's cached data
     setUser(null);
   }, []);
 

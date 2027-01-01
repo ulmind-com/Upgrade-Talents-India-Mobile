@@ -10,6 +10,7 @@ import { Pulse } from "@/components/motion";
 import { airState, countdownText } from "@/lib/live";
 import { formatEventDate } from "@/lib/format";
 import { liveApi, type LiveBroadcast, type LiveCompetition, type LivePhase, type LiveSummary } from "@/lib/api";
+import { cached } from "@/lib/cache";
 
 export const RED = "#FF385C";
 export const OK = "#22C55E";
@@ -260,16 +261,18 @@ const s = StyleSheet.create({
  */
 export function LiveNowBar({ onPress, style, refreshKey = 0 }: { onPress: () => void; style?: StyleProp<ViewStyle>; refreshKey?: number }) {
   const [sum, setSum] = React.useState<LiveSummary | null>(null);
-  const pull = useCallback(async () => {
+  // shared + deduped: mount and focus fire together, and other screens read the
+  // same summary — one request covers them all (20s freshness)
+  const pull = useCallback(async (force = false) => {
     try {
-      const d = await liveApi.summary();
+      const d = await cached("live:summary", () => liveApi.summary(), { fresh: 20_000, persist: false, force });
       setSum(d);
     } catch {}
   }, []);
 
   useEffect(() => {
-    pull();
-    const t = setInterval(pull, 30000);
+    pull(refreshKey > 0);
+    const t = setInterval(() => pull(), 30000);
     return () => clearInterval(t);
   }, [pull, refreshKey]);
 

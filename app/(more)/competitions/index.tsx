@@ -29,7 +29,8 @@ export function CompetitionsScreen({ asTab = false }: { asTab?: boolean }) {
   const router = useRouter();
   const { user } = useSession();
 
-  const { data, loading, refreshing, refresh } = useAsync(() => safe(publicApi.competitions(), []), []);
+  // same cache key as the home rail: one request, instant on revisit / next launch
+  const { data, loading, refreshing, refresh } = useAsync(() => publicApi.competitions(), [], { cache: "competitions", fresh: 60_000 });
   /* The only trustworthy answer to "is the poll open?" — the list payload
      carries no voting_status at all. Signed out it stays undefined, and
      compState() falls back to its own honest read. */
