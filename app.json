@@ -2,7 +2,7 @@
   "expo": {
     "name": "Upgrade Talents India",
     "slug": "Upgrade-Talents-India-App",
-    "version": "1.0.5",
+    "version": "1.0.6",
     "orientation": "portrait",
     "icon": "./assets/Logo/app-icon-centered-512.png",
     "scheme": "uti",
