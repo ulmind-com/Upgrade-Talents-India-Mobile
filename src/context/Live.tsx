@@ -24,22 +24,31 @@ export function LiveProvider({ children }: { children: React.ReactNode }) {
     setLive((prev) => (prev.length === on.length && prev[0]?._id === on[0]?._id ? prev : on));
   }, []);
 
-  const load = useCallback(async () => {
-    // same key as the home screen: launch makes ONE homepage request, not two
+  /* First load reads the homepage the home screen fetches anyway (same cache
+     key → no extra request). Later refreshes use /events/live — the same rows
+     in ~300 bytes instead of re-pulling the ~44 KB homepage every few minutes. */
+  const firstLoad = useCallback(async () => {
     const hp = await safe(cached("homepage", () => publicApi.homepage(), { fresh: 60_000 }), null as any);
     if (hp && Array.isArray(hp.live_events)) {
       rows.current = publishedInOrder(hp.live_events);
       evaluate();
     }
   }, [evaluate]);
+  const load = useCallback(async () => {
+    const list = await safe(cached("live:events", () => publicApi.liveEvents(), { fresh: 60_000, persist: false }), null as any);
+    if (Array.isArray(list)) {
+      rows.current = publishedInOrder(list);
+      evaluate();
+    }
+  }, [evaluate]);
 
   useEffect(() => {
-    load();
+    firstLoad();
     const poll = setInterval(load, 180_000); // refetch every 3 min
     const tick = setInterval(evaluate, 30_000); // re-check the clock every 30s
     const sub = AppState.addEventListener("change", (s) => { if (s === "active") load(); });
     return () => { clearInterval(poll); clearInterval(tick); sub.remove(); };
-  }, [load, evaluate]);
+  }, [firstLoad, load, evaluate]);
 
   return (
     <Ctx.Provider value={{ hasLive: live.length > 0, liveCount: live.length, firstLiveId: live[0]?._id ?? null, refresh: load }}>

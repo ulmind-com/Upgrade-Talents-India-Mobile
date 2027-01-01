@@ -270,15 +270,17 @@ export function LiveNowBar({ onPress, style, refreshKey = 0 }: { onPress: () => 
     } catch {}
   }, []);
 
+  // pull-to-refresh on home
   useEffect(() => {
-    pull(refreshKey > 0);
-    const t = setInterval(() => pull(), 30000);
-    return () => clearInterval(t);
+    if (refreshKey > 0) pull(true);
   }, [pull, refreshKey]);
 
+  // poll only while this screen is on top — nothing runs from a background tab
   useFocusEffect(
     useCallback(() => {
       pull();
+      const t = setInterval(() => pull(), 30000);
+      return () => clearInterval(t);
     }, [pull])
   );
 

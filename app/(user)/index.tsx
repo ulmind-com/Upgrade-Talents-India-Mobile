@@ -113,7 +113,7 @@ export default function Home() {
   const unread = useAsync(
     () => (user ? safe(extrasApi.unreadCount(), { unread_count: 0 } as any) : Promise.resolve({ unread_count: 0 } as any)),
     [user?.email],
-    { refetchOnFocus: true, cache: `u:${user?.email || "guest"}:unread`, fresh: 0, persist: false }
+    { refetchOnFocus: true, cache: `u:${user?.email || "guest"}:unread`, fresh: 15_000, persist: false }
   );
   const unreadCount = Number(unread.data?.unread_count ?? 0);
 
